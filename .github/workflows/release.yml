@@ -1,0 +1,111 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Fast checks (format, Clippy, tests, UI build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install UI dependencies
+        run: npm ci
+
+      - name: Format check
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --workspace
+
+      - name: UI typecheck and build
+        run: npm run build
+
+      - name: UI unit tests
+        run: npm test
+
+  release:
+    name: Release build (NSIS installer, checksums, notices)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install UI dependencies
+        run: npm ci
+
+      - name: Build host sidecar
+        run: npm run build:host
+
+      - name: Build NSIS installer
+        run: npm run tauri build
+
+      - name: Generate license report
+        run: node scripts/license-report.mjs LICENSE_REPORT.md
+
+      - name: Prepare release files and checksums
+        shell: bash
+        run: |
+          mkdir -p release
+          cp target/release/bundle/nsis/*-setup.exe release/
+          cp THIRD_PARTY_NOTICES.md LICENSE LICENSE_REPORT.md release/
+          node scripts/checksums.mjs release release/*-setup.exe THIRD_PARTY_NOTICES.md LICENSE LICENSE_REPORT.md
+
+      - name: Upload release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: vela-release
+          path: release/*
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "Vela ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --notes-file THIRD_PARTY_NOTICES.md \
+            release/*-setup.exe release/SHA256SUMS.txt release/THIRD_PARTY_NOTICES.md release/LICENSE release/LICENSE_REPORT.md

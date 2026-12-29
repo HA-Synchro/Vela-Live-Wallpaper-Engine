@@ -1,0 +1,5 @@
+Title: Slow Orbit
+Author: Vela Studio (made for Vela)
+License: CC0-1.0
+Origin: original code written for the Vela project.
+No third-party files, music, fonts or trademarks are used.

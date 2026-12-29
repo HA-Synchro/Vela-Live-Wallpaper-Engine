@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "aurora-drift",
+  "title": "Aurora Drift",
+  "type": "web",
+  "entry": "index.html",
+  "preview": "preview.webp",
+  "author": "Vela Studio",
+  "license": "CC0-1.0",
+  "permissions": {
+    "network": []
+  },
+  "properties": [
+    {
+      "key": "speed",
+      "label": "Flow speed",
+      "type": "range",
+      "min": 0.25,
+      "max": 2,
+      "step": 0.05,
+      "default": 1,
+      "unit": "×"
+    },
+    {
+      "key": "accent",
+      "label": "Accent",
+      "type": "color",
+      "default": "#7C6CFF"
+    },
+    {
+      "key": "bloom",
+      "label": "Glow",
+      "type": "toggle",
+      "default": true
+    }
+  ]
+}

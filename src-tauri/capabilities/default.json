@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Vela main window. Only dialog, event, window controls and drag-drop events. No shell-open and no filesystem plugin: Core does file work.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
+    "core:webview:default",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
+}

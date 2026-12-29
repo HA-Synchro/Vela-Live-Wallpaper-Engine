@@ -1,0 +1,33 @@
+[package]
+name = "vela-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vela wallpaper renderer sidecar: desktop attachment and WebView2 surfaces"
+
+[[bin]]
+name = "vela-host"
+path = "src/main.rs"
+
+[dependencies]
+protocol = { path = "../protocol" }
+serde.workspace = true
+serde_json.workspace = true
+
+# wry is the WebView2 wrapper that Tauri uses. Using it instead of calling
+# webview2-com by hand keeps every unsafe call in one small place; the runtime
+# is the same Microsoft Edge WebView2. All window, monitor and desktop calls
+# use the windows crate directly.
+wry = "0.58"
+windows = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_Security",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }

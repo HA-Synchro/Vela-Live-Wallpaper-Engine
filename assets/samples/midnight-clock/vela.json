@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "id": "midnight-clock",
+  "title": "Midnight Clock",
+  "type": "web",
+  "entry": "index.html",
+  "preview": "preview.webp",
+  "author": "Vela Studio",
+  "license": "CC0-1.0",
+  "permissions": {
+    "network": []
+  },
+  "properties": [
+    {
+      "key": "seconds",
+      "label": "Show seconds",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "accent",
+      "label": "Accent",
+      "type": "color",
+      "default": "#F6F2EA"
+    },
+    {
+      "key": "format",
+      "label": "Hour format",
+      "type": "select",
+      "default": "24",
+      "options": [
+        {
+          "value": "24",
+          "label": "24 hour"
+        },
+        {
+          "value": "12",
+          "label": "12 hour"
+        }
+      ]
+    }
+  ]
+}

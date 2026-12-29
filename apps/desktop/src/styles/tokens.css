@@ -1,0 +1,47 @@
+/* Vela design tokens — page 4 of the build plan. */
+:root {
+  /* Core palette */
+  --void: #0b0d12;
+  --panel: #141822;
+  --raised: #1c2230;
+  --lumen: #7c6cff;
+  --mint: #55d6c2;
+  --paper: #f6f2ea;
+
+  /* Derived values */
+  --lumen-strong: #9184ff;
+  --lumen-soft: rgba(124, 108, 255, 0.14);
+  --mint-soft: rgba(85, 214, 194, 0.13);
+  --text: var(--paper);
+  --muted: #9aa4b8;
+  --faint: #6e7890;
+  --line: #222a3a;
+  --line-strong: #303a52;
+  --danger: #ff7a88;
+  --danger-soft: rgba(255, 122, 136, 0.12);
+  --warn: #f2b84b;
+  --warn-soft: rgba(242, 184, 75, 0.12);
+
+  /* Shape */
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --radius-hero: 22px;
+  --radius-pill: 999px;
+
+  /* Layout */
+  --sidebar-width: 240px;
+  --inspector-width: 312px;
+  --space: 8px;
+
+  /* Type */
+  --font: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', Arial, sans-serif;
+
+  /* Motion */
+  --fast: 160ms ease-out;
+  --calm: 200ms ease-out;
+  --medium: 220ms ease-out;
+
+  /* Depth: borders first, shadows only on menus and hovered cards */
+  --shadow-menu: 0 18px 48px rgba(0, 0, 0, 0.5);
+  --shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.35);
+}

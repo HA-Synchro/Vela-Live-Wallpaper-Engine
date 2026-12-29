@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "rain-on-glass",
+  "title": "Rain on Glass",
+  "type": "web",
+  "entry": "index.html",
+  "preview": "preview.webp",
+  "author": "Vela Studio",
+  "license": "CC0-1.0",
+  "permissions": {
+    "network": []
+  },
+  "properties": [
+    {
+      "key": "intensity",
+      "label": "Rain intensity",
+      "type": "range",
+      "min": 0.2,
+      "max": 2,
+      "step": 0.05,
+      "default": 1,
+      "unit": "×"
+    },
+    {
+      "key": "tint",
+      "label": "Tint",
+      "type": "color",
+      "default": "#9DB8E8"
+    },
+    {
+      "key": "streaks",
+      "label": "Streaks",
+      "type": "toggle",
+      "default": true
+    }
+  ]
+}

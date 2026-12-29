@@ -1,0 +1,21 @@
+# Node
+node_modules/
+apps/desktop/dist/
+*.tsbuildinfo
+
+# Rust
+target/
+src-tauri/binaries/
+crates/host/runtime/*.generated
+
+# Local test data
+.vela-test/
+*.log
+
+# Local release output (build with npm run tauri build)
+release/
+LICENSE_REPORT.md
+
+# OS
+Thumbs.db
+.DS_Store

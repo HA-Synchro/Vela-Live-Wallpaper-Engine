@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "star-dust",
+  "title": "Star Dust",
+  "type": "web",
+  "entry": "index.html",
+  "preview": "preview.webp",
+  "author": "Vela Studio",
+  "license": "CC0-1.0",
+  "permissions": {
+    "network": []
+  },
+  "properties": [
+    {
+      "key": "drift",
+      "label": "Drift speed",
+      "type": "range",
+      "min": 0.1,
+      "max": 1.5,
+      "step": 0.05,
+      "default": 0.5,
+      "unit": "×"
+    },
+    {
+      "key": "count",
+      "label": "Stars",
+      "type": "range",
+      "min": 50,
+      "max": 300,
+      "step": 10,
+      "default": 140
+    },
+    {
+      "key": "tint",
+      "label": "Tint",
+      "type": "color",
+      "default": "#CFE0FF"
+    }
+  ]
+}
