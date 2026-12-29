@@ -183,6 +183,8 @@ fn fresh_token() -> String {
     format!("{}{}", first.simple(), second.simple())
 }
 
+const HOST_NAMES: [&str; 2] = ["vela-host.exe", "vela-host-x86_64-pc-windows-msvc.exe"];
+
 /// Find vela-host.exe next to the app, or the name with the target triple that
 /// Tauri uses for sidecars in development.
 pub fn resolve_host_exe() -> PathBuf {
@@ -193,10 +195,19 @@ pub fn resolve_host_exe() -> PathBuf {
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_default();
-    for name in ["vela-host.exe", "vela-host-x86_64-pc-windows-msvc.exe"] {
-        let candidate = exe_dir.join(name);
-        if candidate.exists() {
-            return candidate;
+    resolve_host_exe_near(&exe_dir)
+}
+
+/// Look in the app folder, then in each parent folder. Tauri dev runs the app
+/// from `target/debug/build/vela/<hash>/out`, while the renderer is copied to
+/// `target/debug`.
+fn resolve_host_exe_near(exe_dir: &Path) -> PathBuf {
+    for dir in exe_dir.ancestors().take(6) {
+        for name in HOST_NAMES {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return candidate;
+            }
         }
     }
     exe_dir.join("vela-host.exe")
@@ -745,4 +756,45 @@ pub fn build_surface_config(
         muted,
         volume,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_host_in_parent_of_tauri_dev_out_dir() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let out_dir = temp
+            .path()
+            .join("target")
+            .join("debug")
+            .join("build")
+            .join("vela")
+            .join("858ee59e00e68244")
+            .join("out");
+        std::fs::create_dir_all(&out_dir).expect("out dir");
+        let host = temp
+            .path()
+            .join("target")
+            .join("debug")
+            .join("vela-host.exe");
+        std::fs::write(&host, b"").expect("host file");
+        assert_eq!(resolve_host_exe_near(&out_dir), host);
+    }
+
+    #[test]
+    fn prefers_host_next_to_the_app() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let near = temp.path().join("vela-host.exe");
+        std::fs::write(&near, b"").expect("host file");
+        let far = temp
+            .path()
+            .join("target")
+            .join("debug")
+            .join("vela-host.exe");
+        std::fs::create_dir_all(far.parent().expect("parent")).expect("debug dir");
+        std::fs::write(&far, b"").expect("host file");
+        assert_eq!(resolve_host_exe_near(temp.path()), near);
+    }
 }

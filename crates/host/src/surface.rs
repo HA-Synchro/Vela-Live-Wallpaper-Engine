@@ -6,6 +6,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -40,6 +42,7 @@ const MEDIA_JS: &str = include_str!("../runtime/media.js");
 
 const SURFACE_CLASS: &str = "VelaHostSurfaceWindow";
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RANGE_BYTES: u64 = 64 * 1024 * 1024;
 
 const MEDIA_CSP: &str =
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'";
@@ -653,13 +656,26 @@ fn respond(
     csp: Option<&str>,
     body: Cow<'static, [u8]>,
 ) -> Response<Cow<'static, [u8]>> {
+    let headers: Vec<(&str, String)> = csp
+        .map(|value| ("Content-Security-Policy", value.to_string()))
+        .into_iter()
+        .collect();
+    respond_with(status, content_type, &headers, body)
+}
+
+fn respond_with(
+    status: u16,
+    content_type: &str,
+    headers: &[(&str, String)],
+    body: Cow<'static, [u8]>,
+) -> Response<Cow<'static, [u8]>> {
     let mut builder = Response::builder()
         .status(status)
         .header("Content-Type", content_type)
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff");
-    if let Some(csp) = csp {
-        builder = builder.header("Content-Security-Policy", csp);
+    for (name, value) in headers {
+        builder = builder.header(*name, value);
     }
     builder.body(body).unwrap_or_else(|_| {
         let mut fallback = Response::new(Cow::Borrowed(&b""[..]));
@@ -667,6 +683,133 @@ fn respond(
             wry::http::StatusCode::from_u16(500).unwrap_or(wry::http::StatusCode::OK);
         fallback
     })
+}
+
+/// Parse a single `Range: bytes=...` header against a file of `len` bytes.
+/// Returns the inclusive `(start, end)` pair.
+pub fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    if len == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let (start_text, end_text) = spec.split_once('-')?;
+    let start_text = start_text.trim();
+    let end_text = end_text.trim();
+    if start_text.is_empty() {
+        // Suffix range: the last N bytes.
+        let suffix: u64 = end_text.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = len.saturating_sub(suffix);
+        return Some((start, len - 1));
+    }
+    let start: u64 = start_text.parse().ok()?;
+    if start >= len {
+        return None;
+    }
+    let end = if end_text.is_empty() {
+        len - 1
+    } else {
+        end_text.parse::<u64>().ok()?.min(len - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn read_range(path: &Path, start: u64, count: u64) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(start))?;
+    let size = usize::try_from(count).unwrap_or(usize::MAX);
+    let mut buffer = vec![0u8; size];
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let read = file.read(&mut buffer[filled..])?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    buffer.truncate(filled);
+    Ok(buffer)
+}
+
+/// Serve a media file. WebView2 asks for ranges while it plays video, so the
+/// answer must support `Range`, `Accept-Ranges` and `Content-Length`.
+fn asset_response(
+    request: &Request<Vec<u8>>,
+    requested: &str,
+    canonical_root: &Path,
+) -> Response<Cow<'static, [u8]>> {
+    let not_found = || {
+        respond(
+            404,
+            "text/plain; charset=utf-8",
+            None,
+            Cow::Borrowed(b"Not found".as_slice()),
+        )
+    };
+    let Ok(canonical) = std::fs::canonicalize(requested) else {
+        return not_found();
+    };
+    if !canonical.starts_with(canonical_root) {
+        return respond(
+            403,
+            "text/plain; charset=utf-8",
+            None,
+            Cow::Borrowed(b"Forbidden".as_slice()),
+        );
+    }
+    let Ok(metadata) = std::fs::metadata(&canonical) else {
+        return not_found();
+    };
+    if !metadata.is_file() {
+        return not_found();
+    }
+    let len = metadata.len();
+    let content_type = mime_for(&canonical);
+    let range_header = request
+        .headers()
+        .get("range")
+        .and_then(|value| value.to_str().ok());
+
+    if let Some(header) = range_header {
+        let Some((start, requested_end)) = parse_range(header, len) else {
+            return respond_with(
+                416,
+                "text/plain; charset=utf-8",
+                &[("Content-Range", format!("bytes */{len}"))],
+                Cow::Borrowed(b"Range not satisfiable".as_slice()),
+            );
+        };
+        // Send at most 64 MB per answer, and keep Content-Range in step.
+        let count = (requested_end - start + 1).min(MAX_RANGE_BYTES);
+        let end = start + count - 1;
+        return match read_range(&canonical, start, count) {
+            Ok(bytes) => {
+                let headers = [
+                    ("Accept-Ranges", "bytes".to_string()),
+                    ("Content-Length", bytes.len().to_string()),
+                    ("Content-Range", format!("bytes {start}-{end}/{len}")),
+                ];
+                respond_with(206, content_type, &headers, Cow::Owned(bytes))
+            }
+            Err(_) => not_found(),
+        };
+    }
+
+    match std::fs::read(&canonical) {
+        Ok(bytes) => {
+            let headers = [
+                ("Accept-Ranges", "bytes".to_string()),
+                ("Content-Length", bytes.len().to_string()),
+            ];
+            respond_with(200, content_type, &headers, Cow::Owned(bytes))
+        }
+        Err(_) => not_found(),
+    }
 }
 
 fn build_protocol_handler(source: &SurfaceSource, library_root: &Path) -> ProtocolHandler {
@@ -761,33 +904,7 @@ fn build_protocol_handler(source: &SurfaceSource, library_root: &Path) -> Protoc
                         let requested = query_param(uri.query().unwrap_or(""), "path")
                             .map(|value| percent_decode(&value))
                             .unwrap_or_default();
-                        let Ok(canonical) = std::fs::canonicalize(PathBuf::from(&requested)) else {
-                            return respond(
-                                404,
-                                "text/plain; charset=utf-8",
-                                None,
-                                Cow::Borrowed(b"Not found".as_slice()),
-                            );
-                        };
-                        if !canonical.starts_with(&canonical_root) {
-                            return respond(
-                                403,
-                                "text/plain; charset=utf-8",
-                                None,
-                                Cow::Borrowed(b"Forbidden".as_slice()),
-                            );
-                        }
-                        match std::fs::read(&canonical) {
-                            Ok(bytes) => {
-                                respond(200, mime_for(&canonical), None, Cow::Owned(bytes))
-                            }
-                            Err(_) => respond(
-                                404,
-                                "text/plain; charset=utf-8",
-                                None,
-                                Cow::Borrowed(b"Not found".as_slice()),
-                            ),
-                        }
+                        asset_response(&request, &requested, &canonical_root)
                     }
                     _ => respond(
                         404,
@@ -948,5 +1065,70 @@ mod tests {
             Some("C%3A%5Cclip.mp4")
         );
         assert_eq!(query_param("kind=video", "path"), None);
+    }
+
+    #[test]
+    fn range_headers_are_parsed() {
+        assert_eq!(parse_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(parse_range("bytes=90-500", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=-500", 100), Some((0, 99)));
+        assert_eq!(parse_range("bytes=100-", 100), None);
+        assert_eq!(parse_range("bytes=20-10", 100), None);
+        assert_eq!(parse_range("bytes=-0", 100), None);
+        assert_eq!(parse_range("items=0-5", 100), None);
+        assert_eq!(parse_range("bytes=0-", 0), None);
+    }
+
+    #[test]
+    fn asset_answers_range_requests_with_206() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().canonicalize().expect("canonical root");
+        let clip = root.join("clip.webm");
+        std::fs::write(&clip, b"0123456789").expect("write clip");
+        let request = Request::builder()
+            .uri("http://vela-wallpaper.media/asset")
+            .header("range", "bytes=2-5")
+            .body(Vec::new())
+            .expect("request");
+        let response = asset_response(&request, &clip.to_string_lossy(), &root);
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.body().as_ref(), b"2345");
+        assert_eq!(
+            response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 2-5/10")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("accept-ranges")
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok()),
+            Some("4")
+        );
+
+        let plain = Request::builder()
+            .uri("http://vela-wallpaper.media/asset")
+            .body(Vec::new())
+            .expect("request");
+        let full = asset_response(&plain, &clip.to_string_lossy(), &root);
+        assert_eq!(full.status(), 200);
+        assert_eq!(full.body().as_ref(), b"0123456789");
+        assert_eq!(
+            full.headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok()),
+            Some("10")
+        );
     }
 }

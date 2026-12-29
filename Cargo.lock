@@ -3930,6 +3930,7 @@ dependencies = [
  "protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "windows 0.101.0",
  "wry",
 ]
