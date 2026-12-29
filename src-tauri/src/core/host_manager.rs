@@ -172,9 +172,12 @@ pub fn pipe_name_for_user(user: &str) -> String {
     format!("\\\\.\\pipe\\vela-host-{hash:016x}")
 }
 
+/// Per-user pipe name with a random nonce for this Core process. The nonce
+/// keeps a new Core from colliding with a renderer that did not exit cleanly.
 fn current_pipe_name() -> String {
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
-    pipe_name_for_user(&user)
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    format!("{}-{}", pipe_name_for_user(&user), &nonce[..12])
 }
 
 fn fresh_token() -> String {
@@ -324,6 +327,8 @@ impl HostManager {
             .arg(&self.token)
             .arg("--library")
             .arg(&self.paths.library)
+            .arg("--parent-pid")
+            .arg(std::process::id().to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -734,7 +739,8 @@ pub fn build_surface_config(
     } else {
         let entry = entry
             .ok_or_else(|| ApiError::new("MISSING_ENTRY", "This wallpaper has no file to play."))?;
-        let path = library_dir.join(entry);
+        // Each wallpaper lives in its own folder: library/<id>/<entry>.
+        let path = library_dir.join(pack_id).join(entry);
         let media_kind = match kind {
             "video" => protocol::MediaKind::Video,
             "gif" => protocol::MediaKind::Gif,
@@ -781,6 +787,44 @@ mod tests {
             .join("vela-host.exe");
         std::fs::write(&host, b"").expect("host file");
         assert_eq!(resolve_host_exe_near(&out_dir), host);
+    }
+
+    #[test]
+    fn media_source_points_inside_the_wallpaper_folder() {
+        let library = Path::new("C:\\data\\library");
+        let config = build_surface_config(
+            "display-1",
+            "clip-73e4af",
+            "Clip",
+            "video",
+            Some("clip.webm"),
+            library,
+            &serde_json::Map::new(),
+            &[],
+            true,
+            "cover",
+            60,
+            true,
+            1.0,
+        )
+        .expect("media config");
+        match config.source {
+            SurfaceSource::Media { path, .. } => {
+                assert_eq!(
+                    Path::new(&path),
+                    &library.join("clip-73e4af").join("clip.webm")
+                );
+            }
+            other => panic!("expected a media source, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_core_process_gets_its_own_pipe_name() {
+        let first = current_pipe_name();
+        let second = current_pipe_name();
+        assert_ne!(first, second);
+        assert!(first.starts_with("\\\\.\\pipe\\vela-host-"));
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub mod policy;
 pub mod settings;
 
 use std::borrow::Cow;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,6 +109,58 @@ fn plain(status: StatusCode, message: &str) -> Response<Cow<'static, [u8]>> {
         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&b"error"[..])))
 }
 
+/// Answer preview requests in chunks so video cards can show their first
+/// frame without loading a whole multi-gigabyte file into memory.
+const MAX_PREVIEW_RANGE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Parse `Range: bytes=...` against a file of `len` bytes.
+fn preview_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    if len == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let (start_text, end_text) = spec.split_once('-')?;
+    let start_text = start_text.trim();
+    let end_text = end_text.trim();
+    if start_text.is_empty() {
+        let suffix: u64 = end_text.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some((len.saturating_sub(suffix), len - 1));
+    }
+    let start: u64 = start_text.parse().ok()?;
+    if start >= len {
+        return None;
+    }
+    let end = if end_text.is_empty() {
+        len - 1
+    } else {
+        end_text.parse::<u64>().ok()?.min(len - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn preview_read_range(path: &Path, start: u64, count: u64) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(start))?;
+    let size = usize::try_from(count).unwrap_or(usize::MAX);
+    let mut buffer = vec![0u8; size];
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let read = file.read(&mut buffer[filled..])?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    buffer.truncate(filled);
+    Ok(buffer)
+}
+
 /// Serve `library/<id>/<relative path>` to the UI for previews and thumbnails.
 /// Read-only, no directory listing, no path traversal, no symlink escape.
 fn preview_response(
@@ -131,10 +185,53 @@ fn preview_response(
     if !paths::is_inside(&pack_dir, &candidate) {
         return plain(StatusCode::FORBIDDEN, "Forbidden");
     }
+    let Ok(metadata) = std::fs::metadata(&candidate) else {
+        return plain(StatusCode::NOT_FOUND, "Not found");
+    };
+    if !metadata.is_file() {
+        return plain(StatusCode::NOT_FOUND, "Not found");
+    }
+    let len = metadata.len();
+    let content_type = mime_for(&candidate);
+    let range_header = request
+        .headers()
+        .get("range")
+        .and_then(|value| value.to_str().ok());
+
+    if let Some(header) = range_header {
+        let Some((start, requested_end)) = preview_range(header, len) else {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header("Content-Type", "text/plain; charset=utf-8")
+                .header("Content-Range", format!("bytes */{len}"))
+                .body(Cow::Borrowed(b"Range not satisfiable".as_slice()))
+                .unwrap_or_else(|_| {
+                    plain(StatusCode::RANGE_NOT_SATISFIABLE, "Range not satisfiable")
+                });
+        };
+        let count = (requested_end - start + 1).min(MAX_PREVIEW_RANGE_BYTES);
+        let end = start + count - 1;
+        return match preview_read_range(&candidate, start, count) {
+            Ok(bytes) => Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header("Content-Type", content_type)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Length", bytes.len().to_string())
+                .header("Content-Range", format!("bytes {start}-{end}/{len}"))
+                .header("Cache-Control", "no-cache")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(Cow::Owned(bytes))
+                .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Read failed")),
+            Err(_) => plain(StatusCode::NOT_FOUND, "Not found"),
+        };
+    }
+
     match std::fs::read(&candidate) {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
-            .header("Content-Type", mime_for(&candidate))
+            .header("Content-Type", content_type)
+            .header("Accept-Ranges", "bytes")
+            .header("Content-Length", bytes.len().to_string())
             .header("Cache-Control", "no-cache")
             .header("X-Content-Type-Options", "nosniff")
             .body(Cow::Owned(bytes))
@@ -223,4 +320,20 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vela");
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn preview_ranges_are_parsed() {
+        assert_eq!(preview_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(preview_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(preview_range("bytes=90-500", 100), Some((90, 99)));
+        assert_eq!(preview_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(preview_range("bytes=100-", 100), None);
+        assert_eq!(preview_range("bytes=20-10", 100), None);
+        assert_eq!(preview_range("items=0-5", 100), None);
+    }
 }

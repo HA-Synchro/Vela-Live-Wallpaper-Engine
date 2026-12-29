@@ -5,7 +5,7 @@
 //! It owns no database and no playlist logic.
 //!
 //! Launch (from Core):
-//!   vela-host.exe --pipe \\.\pipe\vela-host-<user> --token <random> --library <dir>
+//!   vela-host.exe --pipe \\.\pipe\vela-host-<user>-<nonce> --token <random> --library <dir> --parent-pid <pid>
 //! The session token is never logged.
 
 #![windows_subsystem = "windows"]
@@ -34,6 +34,7 @@ struct HostArgs {
     pipe: String,
     token: String,
     library: PathBuf,
+    parent_pid: Option<u32>,
 }
 
 fn parse_args() -> Option<HostArgs> {
@@ -47,11 +48,27 @@ fn parse_args() -> Option<HostArgs> {
     let pipe = value_of("--pipe")?;
     let token = value_of("--token")?;
     let library = PathBuf::from(value_of("--library")?);
+    let parent_pid = value_of("--parent-pid").and_then(|value| value.parse::<u32>().ok());
     Some(HostArgs {
         pipe,
         token,
         library,
+        parent_pid,
     })
+}
+
+/// Core starts the host as a child process. If Core exits or crashes, stop the
+/// host too, so an old renderer cannot hold the pipe or stay on the desktop.
+fn spawn_parent_watchdog(parent_pid: u32) {
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        };
+        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) {
+            let _ = WaitForSingleObject(handle, u32::MAX);
+        }
+        std::process::exit(0);
+    });
 }
 
 struct HostState {
@@ -65,6 +82,9 @@ fn main() {
     };
 
     desktop_host::enable_per_monitor_dpi_awareness();
+    if let Some(parent_pid) = args.parent_pid {
+        spawn_parent_watchdog(parent_pid);
+    }
 
     let running = Arc::new(AtomicBool::new(true));
     let (inbound_tx, inbound_rx) = mpsc::channel::<String>();

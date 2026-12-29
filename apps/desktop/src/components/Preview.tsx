@@ -44,7 +44,7 @@ interface PreviewProps {
  * Shows the real media when running inside Tauri, and a themed poster
  * otherwise (browser mock mode, missing files, load errors).
  */
-export function WallpaperPreview({ wallpaper, live = false, variant }: PreviewProps) {
+export function WallpaperPreview({ wallpaper, live = false }: PreviewProps) {
   const [failed, setFailed] = useState(false);
   const showPoster = () => <Poster id={wallpaper.id} />;
 
@@ -75,7 +75,7 @@ export function WallpaperPreview({ wallpaper, live = false, variant }: PreviewPr
         loop
         playsInline
         autoPlay={live}
-        preload={variant === 'card' || variant === 'thumb' ? 'none' : 'metadata'}
+        preload="metadata"
         disablePictureInPicture
         onError={() => setFailed(true)}
         tabIndex={-1}

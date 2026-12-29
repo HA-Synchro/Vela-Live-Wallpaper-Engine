@@ -59,7 +59,11 @@ fn pipe_loop(
             )
         };
         if handle == INVALID_HANDLE_VALUE {
-            break;
+            // The name can be busy for a moment. Keep trying: returning here
+            // would drop `inbound`, and the host would exit with code 0 while
+            // Core is still waiting for it to start.
+            thread::sleep(Duration::from_millis(25));
+            continue;
         }
 
         let connected = unsafe { ConnectNamedPipe(handle, None) };
@@ -74,6 +78,13 @@ fn pipe_loop(
             let _ = FlushFileBuffers(handle);
             let _ = DisconnectNamedPipe(handle);
             let _ = CloseHandle(handle);
+        }
+
+        if is_connected {
+            // Core is the only client. When the connection ends, Core is gone
+            // or is shutting down. Stop the host so it cannot stay behind as
+            // an orphan that keeps drawing on the desktop.
+            break;
         }
     }
 }
